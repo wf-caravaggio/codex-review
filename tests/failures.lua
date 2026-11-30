@@ -153,7 +153,10 @@ case('last picker page has no phantom next page and unnamed threads use preview'
     return {data={{id=a,name=vim.NIL,preview='unnamed task preview',cwd='/tmp',status={type='idle'}}},nextCursor=vim.NIL}
   end
   local choices, settings
-  vim.ui.select=function(items,opts) choices,settings=items,opts end
+  vim.ui.select=function(items,opts,callback)
+    if opts.prompt == 'Sort Codex conversations' then callback(items[1])
+    else choices,settings=items,opts end
+  end
   e.plugin.select();e.flush()
   assert(#choices==1,'JSON null cursor created a phantom next page')
   assert(settings.format_item(choices[1]):find('unnamed task preview',1,true),'JSON null title hid the preview')
@@ -254,6 +257,16 @@ case('fallback search filters name path and UUID and cancellation is harmless', 
   local items = { { id = a, text = 'task /first ' .. a }, { id = b, text = 'Task /Second ' .. b } }
   picker.select(items, { prompt = 'test', format_item = function(item) return item.text end }, function(item) selected = item end)
   assert(#matches == 1 and selected.id == b)
+  vim.ui.input = function(_, callback) callback('') end
+  vim.ui.select = function(entries, options, callback)
+    if options.prompt == 'Sort Codex conversations' then callback(entries[4])
+    else matches = entries; callback(entries[1]) end
+  end
+  picker.select(items, { prompt = 'test', format_item = function(item) return item.text end,
+    sorts = { { label = 'Recent' }, { label = 'Name', key = function(item) return item.text:lower() end } },
+  }, function(item) selected = item end)
+  assert(#matches == 2 and matches[1].id == b and matches[2].id == a and selected.id == b,
+    'fallback did not apply the chosen reverse order')
   selected = nil
   vim.ui.input = function(_, callback) callback(nil) end
   picker.select(items, { prompt = 'test', format_item = function(item) return item.text end }, function(item) selected = item end)

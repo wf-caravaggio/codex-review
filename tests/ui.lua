@@ -12,6 +12,8 @@ local plugin = require('codex_review')
 local storage, sourcepath = vim.fn.tempname(), vim.fn.tempname() .. ' source.lua'
 local a = '11111111-1111-7111-8111-111111111111'
 local b = '22222222-2222-7222-8222-222222222222'
+local c = '33333333-3333-7333-8333-333333333333'
+local d = '44444444-4444-7444-8444-444444444444'
 local requests, sends, notes, pending = {}, {}, {}, nil
 vim.notify = function(text) notes[#notes + 1] = text end
 local function key(text)
@@ -41,10 +43,12 @@ vim.system = function(argv, opts, callback)
   local data
   if input.action == 'list' then
     if not input.cursor then
-      data = { data = { { id = a, name = 'same title', cwd = '/project/first' } }, nextCursor = 'page2' }
+      data = { data = { { id = a, name = 'same title', cwd = '/project/first', status = { type = 'idle' } } }, nextCursor = 'page2' }
     else
       data = { data = { { id = a, name = 'same title', cwd = '/project/first' },
-        { id = b, name = 'same title', cwd = '/project/second' } }, nextCursor = vim.NIL }
+        { id = b, name = 'same title', cwd = '/project/second', status = { type = 'active' } },
+        { id = c, name = 'Alpha', cwd = '/project/third', status = { type = 'notLoaded' } },
+        { id = d, name = 'Zulu', cwd = '/project/zero', status = { type = 'idle' } } }, nextCursor = vim.NIL }
     end
   else data = { thread = { id = input.threadId, name = 'same title', cwd = '/project/second' } } end
   callback({ code = 0, stdout = vim.json.encode(data), stderr = '' })
@@ -60,7 +64,33 @@ key(' as')
 wait(function() return vim.bo.filetype == 'TelescopePrompt' end, 'conversation shortcut did not open Telescope')
 assert(#requests == 2 and requests[2].cursor == 'page2', 'search omitted later pages')
 local picker = state.get_current_picker(vim.api.nvim_get_current_buf())
-wait(function() return picker.manager and picker.manager:num_results() == 2 end, 'page overlap was not deduplicated')
+local function ordered(expected, label)
+  wait(function()
+    if not picker.manager or picker.manager:num_results() ~= #expected then return false end
+    for index, id in ipairs(expected) do
+      if picker.manager:get_entry(index).value.id ~= id then return false end
+    end
+    return true
+  end, 'wrong conversation order: ' .. label)
+  assert(picker.prompt_title:find(label, 1, true), 'sort mode missing from title')
+end
+ordered({ a, b, c, d }, 'Recent: newest first')
+key('<C-r>'); ordered({ d, c, b, a }, 'Recent: oldest first')
+key('<C-s>'); ordered({ c, a, b, d }, 'Name: A-Z')
+key('<C-r>'); ordered({ d, a, b, c }, 'Name: Z-A')
+key('<C-s>'); ordered({ a, b, c, d }, 'Directory: A-Z')
+key('<C-r>'); ordered({ d, c, b, a }, 'Directory: Z-A')
+key('<C-s>'); ordered({ b, a, d, c }, 'Status: A-Z')
+key('<C-r>'); ordered({ c, a, d, b }, 'Status: Z-A')
+-- Filtering must not restore fuzzy-score order; sort changes retain the query.
+picker:set_prompt('same title')
+ordered({ a, b }, 'Status: Z-A')
+key('<C-r>'); ordered({ b, a }, 'Status: A-Z')
+assert(picker:_get_prompt() == 'same title', 'sort change erased the search input')
+key('<C-s>'); ordered({ a, b }, 'Recent: newest first')
+picker:set_prompt('')
+ordered({ a, b, c, d }, 'Recent: newest first')
+key('<C-s>'); ordered({ c, a, b, d }, 'Name: A-Z')
 search('/project/second', b)
 key('<Esc>')
 vim.api.nvim_set_current_buf(source)
@@ -108,6 +138,7 @@ assert(#sends == 1, 'history shortcut resent the previous round')
 vim.api.nvim_set_current_buf(source)
 key(' as')
 wait(function() return vim.bo.filetype == 'TelescopePrompt' end, 'second picker missing')
+assert(state.get_current_picker(vim.api.nvim_get_current_buf()).prompt_title:find('Name: A-Z', 1, true), 'sort preference was not remembered')
 actions.close(vim.api.nvim_get_current_buf())
 key('<Esc> ao')
 assert(vim.api.nvim_get_current_buf() == second and vim.b.codex_review_thread_id == b)

@@ -57,8 +57,17 @@ function M.select()
       end
       if #choices == 0 then notify('No saved Codex conversations found'); return end
       require('codex_review.picker').select(choices, {
-        prompt = 'Codex conversations (this Neovim process)',
+        prompt = 'Codex conversations',
         format_item = label,
+        sort_id = 'conversations',
+        sorts = {
+          { label = 'Recent', order = 'newest first', reverse_order = 'oldest first' },
+          { label = 'Name', key = function(item)
+            return (type(item.name) == 'string' and item.name ~= '' and item.name or item.preview or ''):lower()
+          end },
+          { label = 'Directory', key = function(item) return (item.cwd or ''):lower() end },
+          { label = 'Status', key = function(item) return ((item.status or {}).type or 'unknown'):lower() end },
+        },
       }, function(item)
         if version ~= selection_version or not item then return end
         bind(item)
