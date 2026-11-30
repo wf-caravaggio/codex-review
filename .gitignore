@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.swp
+*.swo
+.DS_Store
+# Machine-specific probe output stays local.
+docs/*results.json
+docs/live-validation.json
+docs/validation-manifest.json
