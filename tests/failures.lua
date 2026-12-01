@@ -225,6 +225,18 @@ case('failure to persist delivery state stops before queueing', function()
   assert(e.notes[#e.notes]:find('Cannot record pending delivery',1,true))
   return e
 end)
+case('automatic save failure keeps feedback open and never submits it', function()
+  local e = fixture(false); e.open(a)
+  local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'Keep this unsaved opinion' })
+  local path = vim.api.nvim_buf_get_name(buf)
+  vim.fn.delete(path); vim.fn.mkdir(path, 'p')
+  e.plugin.close()
+  assert(vim.api.nvim_get_current_win() == win and vim.api.nvim_get_current_buf() == buf and vim.bo[buf].modified)
+  assert(#e.sends == 0 and e.notes[#e.notes]:find('Cannot automatically save feedback', 1, true))
+  vim.fn.delete(path, 'd')
+  return e
+end)
 case('repeated pagination cursor stops without presenting incomplete search', function()
   local e = fixture(false)
   e.response = function() return { data = { { id = a, name = 'task' } }, nextCursor = 'repeated' } end

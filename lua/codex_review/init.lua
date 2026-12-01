@@ -1,6 +1,7 @@
 local M = {}
 local options, drafts, documents = {}, {}, {}
 local selected_thread
+local feedback_win
 local selection_version = 0
 local root = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/lua/codex_review/init.lua$')
 
@@ -101,6 +102,16 @@ end
 local function directory(socket)
   return (options.storage_dir or vim.fn.stdpath('data') .. '/codex-review') .. '/' .. vim.fn.sha256(socket):sub(1, 12)
 end
+local function save_draft(buf)
+  local doc = drafts[buf]
+  if not doc or not vim.api.nvim_buf_is_valid(buf) or not vim.bo[buf].modified then return true end
+  if doc.sent or doc.sending or doc.delivery_unknown or doc.saving then return true end
+  doc.saving = true
+  local ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd('silent noautocmd keepalt write') end)
+  doc.saving = false
+  if not ok then notify('Cannot automatically save feedback: ' .. tostring(err), vim.log.levels.ERROR) end
+  return ok
+end
 local function freeze(doc, frozen)
   for buf, item in pairs(drafts) do
     if item == doc and vim.api.nvim_buf_is_valid(buf) then
@@ -111,18 +122,35 @@ local function freeze(doc, frozen)
         doc.thread.id:sub(1, 8), doc.round,
         doc.sent and 'sent' or doc.sending and 'sending' or doc.delivery_unknown and 'delivery unknown' or 'draft')
       for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-        if vim.w[win].codex_review_winbar == nil then vim.w[win].codex_review_winbar = vim.wo[win].winbar end
+        if vim.w[win].codex_review_winbar == nil then
+          local original = vim.wo[win].winbar
+          -- Redisplaying a hidden buffer can restore its previous window-local title.
+          if original:find('^Codex |') then original = doc.source_winbar or vim.go.winbar end
+          vim.w[win].codex_review_winbar = original
+        end
         vim.wo[win].winbar = title:gsub('%%', '%%%%')
       end
     end
   end
 end
 local function show(doc, created)
-  local win = doc.buf and vim.fn.bufwinid(doc.buf) or -1
-  if win ~= -1 then vim.api.nvim_set_current_win(win)
-  else
-    local ok, err = pcall(vim.cmd, 'botright split ' .. vim.fn.fnameescape(doc.path))
+  local caller = vim.api.nvim_get_current_win()
+  local previous = drafts[vim.api.nvim_get_current_buf()]
+  doc.return_win = previous and previous.return_win or caller
+  doc.source_winbar = previous and previous.source_winbar or vim.wo.winbar
+  if doc.source_winbar:find('^Codex |') then doc.source_winbar = vim.go.winbar end
+  local windows = doc.buf and vim.fn.win_findbuf(doc.buf) or {}
+  if windows[1] then feedback_win = windows[1]; vim.api.nvim_set_current_win(feedback_win)
+  elseif feedback_win and vim.api.nvim_win_is_valid(feedback_win)
+    and drafts[vim.api.nvim_win_get_buf(feedback_win)] then
+    if not save_draft(vim.api.nvim_win_get_buf(feedback_win)) then return end
+    vim.api.nvim_set_current_win(feedback_win)
+    local ok, err = pcall(vim.cmd, 'edit ' .. vim.fn.fnameescape(doc.path))
     if not ok then notify('Cannot open feedback: ' .. tostring(err), vim.log.levels.ERROR); return end
+  else
+    local ok, err = pcall(vim.cmd, 'tab split ' .. vim.fn.fnameescape(doc.path))
+    if not ok then notify('Cannot open feedback: ' .. tostring(err), vim.log.levels.ERROR); return end
+    feedback_win = vim.api.nvim_get_current_win()
   end
   local buf = vim.api.nvim_get_current_buf()
   doc.buf = buf
@@ -178,6 +206,18 @@ function M.open()
   if not selected_thread then notify('Select a Codex conversation first', vim.log.levels.ERROR); return end
   local buf = open_feedback(selected_thread)
   if buf then notify('Feedback target: ' .. label(selected_thread)) end
+end
+function M.close()
+  local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  local doc = drafts[buf]
+  if not doc then return end
+  if not save_draft(buf) then return end
+  if #vim.api.nvim_list_wins() == 1 then vim.cmd('enew')
+  else vim.api.nvim_win_close(win, false) end
+  if doc.return_win and vim.api.nvim_win_is_valid(doc.return_win) then vim.api.nvim_set_current_win(doc.return_win) end
+end
+function M.toggle()
+  if drafts[vim.api.nvim_get_current_buf()] then M.close() else M.open() end
 end
 function M.new()
   if not selected_thread then notify('Select a Codex conversation first', vim.log.levels.ERROR); return end
@@ -256,7 +296,8 @@ function M.adopt()
     if not buf then return end
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
     selected_thread = data.thread
-    notify('Feedback recovered into ' .. vim.api.nvim_buf_get_name(buf) .. '; use :w to save')
+    save_draft(buf)
+    notify('Feedback recovered into ' .. vim.api.nvim_buf_get_name(buf))
   end)
 end
 function M.comment(args)
@@ -345,6 +386,8 @@ function M.setup(opts)
   command('CodexReviewBind', function(args) M.bind(args.args) end, { nargs = 1 })
   command('CodexReviewStatus', M.status)
   command('CodexReviewOpen', M.open)
+  command('CodexReviewToggle', M.toggle)
+  command('CodexReviewClose', M.close)
   command('CodexReviewNew', M.new)
   command('CodexReviewHistory', M.history)
   command('CodexReviewMenu', M.menu)
@@ -357,6 +400,19 @@ function M.setup(opts)
     if vim.api.nvim_buf_is_valid(buf) then require('codex_review.keymaps').feedback(buf) end
   end
   local group = vim.api.nvim_create_augroup('CodexReview', { clear = true })
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, { group = group, callback = function(event)
+    local doc = drafts[event.buf]
+    if not doc then return end
+    doc.save_version = (doc.save_version or 0) + 1
+    local version = doc.save_version
+    vim.defer_fn(function()
+      if package.loaded.codex_review == M and drafts[event.buf] == doc and doc.save_version == version then save_draft(event.buf) end
+    end, 300)
+  end })
+  vim.api.nvim_create_autocmd({ 'InsertLeave', 'BufLeave', 'BufWinLeave' }, { group = group, callback = function(event) save_draft(event.buf) end })
+  vim.api.nvim_create_autocmd('VimLeavePre', { group = group, callback = function()
+    for buf in pairs(drafts) do save_draft(buf) end
+  end })
   vim.api.nvim_create_autocmd('BufEnter', { group = group, callback = function(event)
     local doc = drafts[event.buf]
     if doc then freeze(doc, doc.sent or doc.sending or doc.delivery_unknown)

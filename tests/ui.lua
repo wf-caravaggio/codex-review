@@ -57,6 +57,7 @@ plugin.setup({ storage_dir = storage })
 vim.api.nvim_buf_set_name(0, sourcepath)
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'first line', 'second line', 'third line', 'fourth line' })
 local source = vim.api.nvim_get_current_buf()
+local source_win, source_tab = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_tabpage()
 assert(vim.fn.maparg(' a<CR>', 'n') == '', 'submit key leaked into ordinary source buffers')
 
 -- All pages are searchable and duplicate names retain their actual UUID.
@@ -98,6 +99,8 @@ vim.api.nvim_set_current_buf(source)
 -- Actual visual mapping captures the selected range and starts editing the opinion.
 key('ggVj ac')
 local first = vim.api.nvim_get_current_buf()
+assert(vim.api.nvim_get_current_tabpage() ~= source_tab, 'feedback did not get a separate tab')
+assert(#vim.api.nvim_tabpage_list_wins(source_tab) == 1, 'feedback changed the source layout')
 local text = table.concat(vim.api.nvim_buf_get_lines(first, 0, -1, false), '\n')
 assert(text:find('Selected lines: 1-2', 1, true), 'visual mapping lost the selection')
 assert(vim.b.codex_review_thread_id == b, 'picker selected the wrong same-name task')
@@ -106,16 +109,39 @@ assert(vim.api.nvim_buf_get_lines(first, row - 2, row - 1, false)[1] == 'Feedbac
 assert(vim.wo.winbar:find(b:sub(1, 8), 1, true), 'feedback does not display its fixed target')
 key('<Esc>')
 vim.api.nvim_buf_set_lines(first, row - 1, row, false, { 'Please check these two lines.' })
+local first_path = vim.api.nvim_buf_get_name(first)
+key('q')
+assert(vim.api.nvim_get_current_win() == source_win and vim.api.nvim_get_current_buf() == source,
+  'closing feedback did not return to the original source window')
+assert(table.concat(vim.fn.readfile(first_path), '\n'):find('Please check these two lines.', 1, true))
+assert(not vim.bo[first].modified and #sends == 0, 'closing required a save or sent feedback')
+key(' ao')
+assert(vim.api.nvim_get_current_buf() == first, 'toggle did not restore the same draft')
+key(' ao')
+assert(vim.api.nvim_get_current_win() == source_win, 'toggle did not close feedback')
+key(' ao')
+assert(vim.api.nvim_get_current_buf() == first and #vim.api.nvim_list_tabpages() == 2,
+  'toggle accumulated feedback tabs')
+vim.api.nvim_win_set_cursor(0, { row, 0 })
+key('A Addendum<Esc>')
+wait(function() return table.concat(vim.fn.readfile(first_path), '\n'):find('Addendum', 1, true) ~= nil end,
+  'editing did not automatically save the draft')
 key(' a<CR>')
 assert(#sends == 1 and sends[1][4] == b, 'feedback shortcut did not submit to the pinned UUID')
 assert(not vim.bo[first].modifiable)
 pending({ code = 0, stdout = 'queued', stderr = '' })
 wait(function() return vim.wo.winbar:find('sent', 1, true) ~= nil end, 'title did not show sent state')
 local original = vim.api.nvim_buf_get_lines(first, 0, -1, false)
+local feedback_tab = vim.api.nvim_get_current_tabpage()
+plugin.open()
+assert(vim.api.nvim_get_current_tabpage() == feedback_tab
+  and vim.api.nvim_buf_get_name(0):find('-0002.md', 1, true), 'next round did not reuse the feedback page')
 
 -- Source windows lose the feedback title. A new question opens a fresh round.
 vim.api.nvim_set_current_buf(source)
-assert(not vim.wo.winbar:find('Codex |', 1, true), 'feedback title remained on a source window')
+assert(not vim.wo.winbar:find('Codex |', 1, true), 'feedback title remained on a source window: ' .. vim.inspect({
+  bar = vim.wo.winbar, previous = vim.w.codex_review_winbar, win = vim.api.nvim_get_current_win(), source_win = source_win,
+}))
 vim.api.nvim_win_set_cursor(0, { 3, 0 })
 key(' ac')
 local second = vim.api.nvim_get_current_buf()

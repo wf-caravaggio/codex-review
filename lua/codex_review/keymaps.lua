@@ -17,6 +17,7 @@ end
 
 function M.feedback(buf)
   if prefix then map('n', prefix .. '<CR>', '<cmd>CodexReviewSubmit<CR>', 'Submit this round', buf) end
+  if prefix then map('n', 'q', '<cmd>CodexReviewClose<CR>', 'Close feedback (draft kept)', buf) end
 end
 
 function M.setup(config)
@@ -36,7 +37,7 @@ function M.setup(config)
   map('n', prefix .. 's', '<cmd>CodexReviewSelect<CR>', 'Search conversations')
   map('n', prefix .. 'c', '<cmd>CodexReviewComment<CR>', 'Comment on current line')
   map('x', prefix .. 'c', ":<C-u>'<,'>CodexReviewComment<CR>", 'Comment on selected code')
-  map('n', prefix .. 'o', '<cmd>CodexReviewOpen<CR>', 'Open feedback')
+  map('n', prefix .. 'o', '<cmd>CodexReviewToggle<CR>', 'Toggle feedback')
   map('n', prefix .. 'h', '<cmd>CodexReviewHistory<CR>', 'Browse feedback history')
   map('n', prefix .. 'i', '<cmd>CodexReviewStatus<CR>', 'Show target and status')
   map('n', prefix .. '?', '<cmd>CodexReviewMenu<CR>', 'More actions')
