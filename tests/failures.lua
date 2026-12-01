@@ -11,7 +11,7 @@ local function fixture(defer_reads)
   package.loaded.codex_review = nil
   local plugin = require('codex_review')
   local storage = vim.fn.tempname()
-  local env = { reads = {}, sends = {}, notes = {}, storage = storage }
+  local env = { reads = {}, requests = {}, sends = {}, notes = {}, storage = storage }
   active_fixture = env
   vim.ui.input = function(_, callback) callback('') end
   vim.notify = function(text) env.notes[#env.notes + 1] = text end
@@ -21,6 +21,7 @@ local function fixture(defer_reads)
       env.sends[#env.sends + 1] = { argv = argv, callback = callback }
     else
       local input = vim.json.decode(opts.stdin)
+      env.requests[#env.requests + 1] = input
       local function reply()
         local data = env.response and env.response(input) or { thread = {
           id = input.threadId, name = 'same name', cwd = '/same/path', status = { type = 'idle' },
@@ -68,7 +69,7 @@ end)
 case('unbind invalidates a pending task selection', function()
   local e = fixture(true)
   e.plugin.bind(a); vim.cmd('CodexReviewUnbind'); e.reads[1](); e.flush(); e.plugin.open()
-  assert(e.notes[#e.notes]:find('Select a Codex', 1, true), 'late response restored an unbound task')
+  assert(#e.reads == 2 and e.requests[2].action == 'list', 'late response restored an unbound task')
   return e
 end)
 case('missing executable is reported without leaving a stuck send', function()
@@ -122,7 +123,7 @@ case('configuration change invalidates an old selection response', function()
   local e=fixture(true);e.plugin.bind(a)
   e.plugin.setup({storage_dir=e.storage,socket='/tmp/another-codex.sock'})
   e.reads[1]();e.flush();e.plugin.open()
-  assert(e.notes[#e.notes]:find('Select a Codex',1,true))
+  assert(#e.reads == 2 and e.requests[2].action == 'list' and e.requests[2].socket == '/tmp/another-codex.sock')
   return e
 end)
 case('an existing draft keeps its endpoint when configuration changes', function()
@@ -166,7 +167,7 @@ case('a read returning another UUID cannot change the selected task', function()
   local e=fixture(false)
   e.response=function() return {thread={id=b,name='wrong thread'}} end
   e.bind(a);e.plugin.open()
-  assert(e.notes[#e.notes]:find('Select a Codex',1,true))
+  assert(e.requests[#e.requests].action == 'list', 'wrong UUID became the selected conversation')
   return e
 end)
 case('closing a sent round opens a new draft and never resends history', function()
@@ -283,6 +284,66 @@ case('fallback search filters name path and UUID and cancellation is harmless', 
   vim.ui.input = function(_, callback) callback(nil) end
   picker.select(items, { prompt = 'test', format_item = function(item) return item.text end }, function(item) selected = item end)
   assert(selected == nil)
+  return e
+end)
+case('unbound actions select a conversation and resume automatically', function()
+  for _, action in ipairs({ 'open', 'new', 'history', 'status' }) do
+    local e = fixture(false)
+    local selections = 0
+    e.response = function(input)
+      if input.action == 'list' then return { data = { { id = b, name = 'selected task' } } } end
+      return { thread = { id = b, name = 'selected task' } }
+    end
+    vim.ui.select = function(items, settings, callback)
+      if settings.prompt ~= 'Sort Codex conversations' then selections = selections + 1 end
+      callback(items[1])
+    end
+    e.plugin[action](); e.flush()
+    assert(selections == 1 and #e.sends == 0, action .. ' did not select exactly once')
+    if action == 'open' or action == 'new' then assert(vim.b.codex_review_thread_id == b)
+    elseif action == 'history' then assert(e.notes[#e.notes]:find('No feedback history', 1, true))
+    else assert(e.requests[#e.requests].action == 'read' and e.requests[#e.requests].threadId == b) end
+    e.cleanup(); active_fixture = nil
+  end
+end)
+case('automatic selection keeps captured code and cancellation has no side effects', function()
+  local e = fixture(false)
+  e.response = function() return { data = { { id = b, name = 'selected task' } } } end
+  local choose
+  vim.ui.select = function(items, settings, callback)
+    if settings.prompt == 'Sort Codex conversations' then callback(items[1]) else choose = function(cancel) callback(not cancel and items[1] or nil) end end
+  end
+  vim.cmd('enew')
+  vim.api.nvim_buf_set_name(0, e.storage .. '/source.c')
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'original line one', 'original line two' })
+  local source = vim.api.nvim_get_current_buf()
+  local args = { line1 = 2, line2 = 2, args = 'Check this location' }
+  e.plugin.comment(args); e.flush()
+  assert(choose and vim.fn.isdirectory(e.storage) == 0)
+  choose(true)
+  assert(vim.api.nvim_get_current_buf() == source and vim.fn.isdirectory(e.storage) == 0 and #e.sends == 0)
+  e.plugin.comment(args); e.flush()
+  vim.api.nvim_buf_set_lines(source, 1, 2, false, { 'later source edit' })
+  choose(false)
+  local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+  assert(vim.b.codex_review_thread_id == b and text:find('Selected lines: 2-2', 1, true))
+  assert(text:find('original line two', 1, true) and not text:find('later source edit', 1, true) and #e.sends == 0)
+  return e
+end)
+case('obsolete automatic selection cannot resume an action', function()
+  local e = fixture(false)
+  e.response = function() return { data = { { id = b, name = 'selected task' } } } end
+  local choose
+  vim.ui.select = function(items, settings, callback)
+    if settings.prompt == 'Sort Codex conversations' then callback(items[1]) else choose = function() callback(items[1]) end end
+  end
+  e.plugin.open(); e.flush(); e.plugin.unbind(); choose()
+  assert(vim.fn.isdirectory(e.storage) == 0 and #e.sends == 0)
+  vim.cmd('new')
+  local sourcewin = vim.api.nvim_get_current_win()
+  e.plugin.open(); e.flush(); vim.api.nvim_win_close(sourcewin, true); choose()
+  assert(vim.fn.isdirectory(e.storage) == 0 and #e.sends == 0)
+  assert(e.notes[#e.notes]:find('original window changed', 1, true))
   return e
 end)
 vim.system = original_system

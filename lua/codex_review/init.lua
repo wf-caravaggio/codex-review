@@ -38,7 +38,8 @@ local function bind(thread)
   selected_thread = thread
   notify('Selected for this Neovim process: ' .. label(thread))
 end
-function M.select()
+function M.select(on_selected)
+  if type(on_selected) ~= 'function' then on_selected = nil end
   selection_version = selection_version + 1
   local version, socket = selection_version, socket_path()
   local choices, ids, cursors = {}, {}, {}
@@ -72,10 +73,23 @@ function M.select()
       }, function(item)
         if version ~= selection_version or not item then return end
         bind(item)
+        if on_selected then on_selected(item) end
       end)
     end)
   end
   page()
+end
+local function with_conversation(action)
+  if selected_thread then action(selected_thread); return end
+  local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  M.select(function(thread)
+    if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+      notify('The original window changed; run the action again', vim.log.levels.WARN)
+      return
+    end
+    vim.api.nvim_set_current_win(win)
+    action(thread)
+  end)
 end
 function M.bind(id)
   if not valid_uuid(id) then notify('A complete thread UUID is required', vim.log.levels.ERROR); return end
@@ -91,7 +105,7 @@ function M.status()
   local buf = vim.api.nvim_get_current_buf()
   local draft = drafts[buf]
   local thread = draft and draft.thread or selected_thread
-  if not thread then notify('This Neovim process has no selected conversation'); return end
+  if not thread then with_conversation(M.status); return end
   request({ action = 'read', threadId = thread.id, socket = draft and draft.socket }, function(data)
     if not data.thread or data.thread.id ~= thread.id then notify('Server returned a different thread UUID', vim.log.levels.ERROR); return end
     notify(label(data.thread) .. (draft and (' | round ' .. draft.round .. ' | ' ..
@@ -203,9 +217,10 @@ local function open_feedback(thread, force_new)
   end
 end
 function M.open()
-  if not selected_thread then notify('Select a Codex conversation first', vim.log.levels.ERROR); return end
-  local buf = open_feedback(selected_thread)
-  if buf then notify('Feedback target: ' .. label(selected_thread)) end
+  with_conversation(function(thread)
+    local buf = open_feedback(thread)
+    if buf then notify('Feedback target: ' .. label(thread)) end
+  end)
 end
 function M.close()
   local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
@@ -220,13 +235,12 @@ function M.toggle()
   if drafts[vim.api.nvim_get_current_buf()] then M.close() else M.open() end
 end
 function M.new()
-  if not selected_thread then notify('Select a Codex conversation first', vim.log.levels.ERROR); return end
-  open_feedback(selected_thread, true)
+  with_conversation(function(thread) open_feedback(thread, true) end)
 end
 function M.history()
   local draft = drafts[vim.api.nvim_get_current_buf()]
   local thread, socket = draft and draft.thread or selected_thread, draft and draft.socket or socket_path()
-  if not thread then notify('Select a Codex conversation first', vim.log.levels.ERROR); return end
+  if not thread then with_conversation(M.history); return end
   local dir, items = directory(socket), {}
   if vim.fn.isdirectory(dir) == 0 then notify('No feedback history for this conversation'); return end
   for _, name in ipairs(vim.fn.readdir(dir)) do
@@ -301,7 +315,6 @@ function M.adopt()
   end)
 end
 function M.comment(args)
-  if not selected_thread then notify('Run :CodexReviewSelect or :CodexReviewBind first', vim.log.levels.ERROR); return end
   local source = vim.api.nvim_get_current_buf()
   local path = vim.api.nvim_buf_get_name(source)
   if path == '' then notify('Save or name the source buffer first', vim.log.levels.ERROR); return end
@@ -324,14 +337,16 @@ function M.comment(args)
     'Feedback:', args.args, '', fence,
   }
   vim.list_extend(body, lines); vim.list_extend(body, { fence, '' })
-  local buf = open_feedback(selected_thread)
-  if not buf then return end
-  if not vim.bo[buf].modifiable then notify('This round is sending or awaiting confirmation; use :CodexReviewNew for a separate question'); return end
-  local base = vim.api.nvim_buf_line_count(buf)
-  vim.api.nvim_buf_set_lines(buf, -1, -1, false, body)
-  vim.api.nvim_win_set_cursor(0, { base + 9, #(args.args or '') })
-  if args.args == '' then vim.cmd('startinsert') end
-  notify('Edit this round, then :CodexReviewSubmit')
+  with_conversation(function(thread)
+    local buf = open_feedback(thread)
+    if not buf then return end
+    if not vim.bo[buf].modifiable then notify('This round is sending or awaiting confirmation; use :CodexReviewNew for a separate question'); return end
+    local base = vim.api.nvim_buf_line_count(buf)
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, body)
+    vim.api.nvim_win_set_cursor(0, { base + 9, #(args.args or '') })
+    if args.args == '' then vim.cmd('startinsert') end
+    notify('Edit this round, then :CodexReviewSubmit')
+  end)
 end
 function M.submit(args)
   local buf = vim.api.nvim_get_current_buf()

@@ -61,8 +61,8 @@ local source_win, source_tab = vim.api.nvim_get_current_win(), vim.api.nvim_get_
 assert(vim.fn.maparg(' a<CR>', 'n') == '', 'submit key leaked into ordinary source buffers')
 
 -- All pages are searchable and duplicate names retain their actual UUID.
-key(' as')
-wait(function() return vim.bo.filetype == 'TelescopePrompt' end, 'conversation shortcut did not open Telescope')
+key('ggVj ac')
+wait(function() return vim.bo.filetype == 'TelescopePrompt' end, 'unbound comment did not open conversation selection')
 assert(#requests == 2 and requests[2].cursor == 'page2', 'search omitted later pages')
 local picker = state.get_current_picker(vim.api.nvim_get_current_buf())
 local function ordered(expected, label)
@@ -94,10 +94,8 @@ ordered({ a, b, c, d }, 'Recent: newest first')
 key('<C-s>'); ordered({ c, a, b, d }, 'Name: A-Z')
 search('/project/second', b)
 key('<Esc>')
-vim.api.nvim_set_current_buf(source)
 
--- Actual visual mapping captures the selected range and starts editing the opinion.
-key('ggVj ac')
+-- Selecting a conversation automatically resumes the original visual comment.
 local first = vim.api.nvim_get_current_buf()
 assert(vim.api.nvim_get_current_tabpage() ~= source_tab, 'feedback did not get a separate tab')
 assert(#vim.api.nvim_tabpage_list_wins(source_tab) == 1, 'feedback changed the source layout')
