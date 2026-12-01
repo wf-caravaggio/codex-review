@@ -35,8 +35,8 @@ function M.setup(config)
   if config == false then return end
   prefix = type(config) == 'table' and config.prefix or '<Space>a'
   map('n', prefix .. 's', '<cmd>CodexReviewSelect<CR>', 'Search conversations')
-  map('n', prefix .. 'c', '<cmd>CodexReviewComment<CR>', 'Comment on current line')
-  map('x', prefix .. 'c', ":<C-u>'<,'>CodexReviewComment<CR>", 'Comment on selected code')
+  map('n', prefix .. 'a', '<cmd>CodexReviewComment<CR>', 'Comment on current line')
+  map('x', prefix .. 'a', ":<C-u>'<,'>CodexReviewComment<CR>", 'Comment on selected code')
   map('n', prefix .. 'o', '<cmd>CodexReviewToggle<CR>', 'Toggle feedback')
   map('n', prefix .. 'h', '<cmd>CodexReviewHistory<CR>', 'Browse feedback history')
   map('n', prefix .. 'i', '<cmd>CodexReviewStatus<CR>', 'Show target and status')

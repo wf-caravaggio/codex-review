@@ -59,9 +59,13 @@ vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'first line', 'second line', 'thir
 local source = vim.api.nvim_get_current_buf()
 local source_win, source_tab = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_tabpage()
 assert(vim.fn.maparg(' a<CR>', 'n') == '', 'submit key leaked into ordinary source buffers')
+for _, mode in ipairs({ 'n', 'x' }) do
+  assert(vim.fn.maparg(' aa', mode) ~= '', 'comment shortcut aa is missing')
+  assert(vim.fn.maparg(' ac', mode) == '', 'obsolete comment shortcut ac is still mapped')
+end
 
 -- All pages are searchable and duplicate names retain their actual UUID.
-key('ggVj ac')
+key('ggVj aa')
 wait(function() return vim.bo.filetype == 'TelescopePrompt' end, 'unbound comment did not open conversation selection')
 assert(#requests == 2 and requests[2].cursor == 'page2', 'search omitted later pages')
 local picker = state.get_current_picker(vim.api.nvim_get_current_buf())
@@ -141,7 +145,7 @@ assert(not vim.wo.winbar:find('Codex |', 1, true), 'feedback title remained on a
   bar = vim.wo.winbar, previous = vim.w.codex_review_winbar, win = vim.api.nvim_get_current_win(), source_win = source_win,
 }))
 vim.api.nvim_win_set_cursor(0, { 3, 0 })
-key(' ac')
+key(' aa')
 local second = vim.api.nvim_get_current_buf()
 assert(first ~= second and vim.api.nvim_buf_get_name(second):find('-0002.md', 1, true))
 assert(table.concat(vim.api.nvim_buf_get_lines(second, 0, -1, false), '\n'):find('Selected lines: 3-3', 1, true))
