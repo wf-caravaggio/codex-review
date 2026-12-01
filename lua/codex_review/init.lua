@@ -1,7 +1,6 @@
 local M = {}
 local options, drafts, documents = {}, {}, {}
 local selected_thread
-local feedback_win
 local selection_version = 0
 local root = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/lua/codex_review/init.lua$')
 
@@ -150,26 +149,44 @@ end
 local function show(doc, created)
   local caller = vim.api.nvim_get_current_win()
   local previous = drafts[vim.api.nvim_get_current_buf()]
-  doc.return_win = previous and previous.return_win or caller
+  local return_win = vim.w[caller].codex_review_return_win or caller
   doc.source_winbar = previous and previous.source_winbar or vim.wo.winbar
   if doc.source_winbar:find('^Codex |') then doc.source_winbar = vim.go.winbar end
-  local windows = doc.buf and vim.fn.win_findbuf(doc.buf) or {}
-  if windows[1] then feedback_win = windows[1]; vim.api.nvim_set_current_win(feedback_win)
-  elseif feedback_win and vim.api.nvim_win_is_valid(feedback_win)
-    and drafts[vim.api.nvim_win_get_buf(feedback_win)] then
-    if not save_draft(vim.api.nvim_win_get_buf(feedback_win)) then return end
-    vim.api.nvim_set_current_win(feedback_win)
-    local ok, err = pcall(vim.cmd, 'edit ' .. vim.fn.fnameescape(doc.path))
-    if not ok then notify('Cannot open feedback: ' .. tostring(err), vim.log.levels.ERROR); return end
-  else
-    local ok, err = pcall(vim.cmd, 'tab split ' .. vim.fn.fnameescape(doc.path))
-    if not ok then notify('Cannot open feedback: ' .. tostring(err), vim.log.levels.ERROR); return end
-    feedback_win = vim.api.nvim_get_current_win()
+  local ok, buf = pcall(function()
+    local target = vim.fn.bufadd(doc.path)
+    vim.fn.bufload(target)
+    return target
+  end)
+  if not ok then notify('Cannot open feedback: ' .. tostring(buf), vim.log.levels.ERROR); return end
+  local win
+  for _, candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.w[candidate].codex_review_return_win then win = candidate; break end
   end
-  local buf = vim.api.nvim_get_current_buf()
-  doc.buf = buf
+  if win and not save_draft(vim.api.nvim_win_get_buf(win)) then return end
+  local opened, err = pcall(function()
+    if win then
+      vim.api.nvim_win_set_buf(win, buf)
+      vim.api.nvim_set_current_win(win)
+    else
+      local columns, lines = vim.o.columns, vim.o.lines - vim.o.cmdheight
+      local width = math.max(1, math.min(columns - 2, math.floor(columns * 0.8)))
+      local height = math.max(1, math.min(lines - 2, math.floor(lines * 0.8)))
+      win = vim.api.nvim_open_win(buf, true, {
+        relative = 'editor',
+        row = math.max(0, math.floor((lines - height - 2) / 2)),
+        col = math.max(0, math.floor((columns - width - 2) / 2)),
+        width = width,
+        height = height,
+        style = 'minimal',
+        border = 'rounded',
+      })
+    end
+  end)
+  if not opened then notify('Cannot open feedback: ' .. tostring(err), vim.log.levels.ERROR); return end
+  vim.w[win].codex_review_return_win = return_win
   drafts[buf] = doc
   vim.bo[buf].buftype, vim.bo[buf].bufhidden = '', 'hide'
+  vim.bo[buf].buflisted = true
   vim.bo[buf].swapfile, vim.bo[buf].filetype = true, 'markdown'
   local initial = { 'Target thread: ' .. doc.thread.id, 'Feedback round: ' .. doc.round, '', 'Feedback:', '' }
   doc.empty_text = table.concat(initial, '\n')
@@ -227,9 +244,10 @@ function M.close()
   local doc = drafts[buf]
   if not doc then return end
   if not save_draft(buf) then return end
+  local return_win = vim.w[win].codex_review_return_win
   if #vim.api.nvim_list_wins() == 1 then vim.cmd('enew')
   else vim.api.nvim_win_close(win, false) end
-  if doc.return_win and vim.api.nvim_win_is_valid(doc.return_win) then vim.api.nvim_set_current_win(doc.return_win) end
+  if return_win and vim.api.nvim_win_is_valid(return_win) then vim.api.nvim_set_current_win(return_win) end
 end
 function M.toggle()
   if drafts[vim.api.nvim_get_current_buf()] then M.close() else M.open() end
@@ -297,7 +315,7 @@ function M.adopt()
     local number = vim.fn.fnamemodify(name, ':t'):match('^' .. vim.pesc('code-' .. id .. '-') .. '(%d+)%.md$')
     if number and vim.fn.fnamemodify(name, ':h') == directory(socket) then
       local doc = documents[name] or { thread = vim.deepcopy(data.thread), socket = socket, path = name, round = tonumber(number),
-        sent = vim.fn.filereadable(name .. '.sent') == 1, delivery_unknown = vim.fn.filereadable(name .. '.pending') == 1, buf = source }
+        sent = vim.fn.filereadable(name .. '.sent') == 1, delivery_unknown = vim.fn.filereadable(name .. '.pending') == 1 }
       documents[name] = doc
       show(doc, false)
       selected_thread = data.thread

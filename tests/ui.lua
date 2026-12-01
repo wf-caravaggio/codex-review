@@ -58,6 +58,7 @@ vim.api.nvim_buf_set_name(0, sourcepath)
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'first line', 'second line', 'third line', 'fourth line' })
 local source = vim.api.nvim_get_current_buf()
 local source_win, source_tab = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_tabpage()
+local source_width, source_height = vim.api.nvim_win_get_width(source_win), vim.api.nvim_win_get_height(source_win)
 assert(vim.fn.maparg(' a<CR>', 'n') == '', 'submit key leaked into ordinary source buffers')
 for _, mode in ipairs({ 'n', 'x' }) do
   assert(vim.fn.maparg(' aa', mode) ~= '', 'comment shortcut aa is missing')
@@ -101,8 +102,12 @@ key('<Esc>')
 
 -- Selecting a conversation automatically resumes the original visual comment.
 local first = vim.api.nvim_get_current_buf()
-assert(vim.api.nvim_get_current_tabpage() ~= source_tab, 'feedback did not get a separate tab')
-assert(#vim.api.nvim_tabpage_list_wins(source_tab) == 1, 'feedback changed the source layout')
+assert(vim.api.nvim_win_get_config(0).relative == 'editor', 'feedback did not open in a floating window')
+assert(vim.api.nvim_get_current_tabpage() == source_tab and #vim.api.nvim_list_tabpages() == 1,
+  'opening feedback created a tab')
+assert(#vim.api.nvim_tabpage_list_wins(source_tab) == 2, 'expected a source window and a feedback float')
+assert(vim.api.nvim_win_get_width(source_win) == source_width
+  and vim.api.nvim_win_get_height(source_win) == source_height, 'feedback changed the source layout')
 local text = table.concat(vim.api.nvim_buf_get_lines(first, 0, -1, false), '\n')
 assert(text:find('Selected lines: 1-2', 1, true), 'visual mapping lost the selection')
 assert(vim.b.codex_review_thread_id == b, 'picker selected the wrong same-name task')
@@ -115,6 +120,7 @@ local first_path = vim.api.nvim_buf_get_name(first)
 key('q')
 assert(vim.api.nvim_get_current_win() == source_win and vim.api.nvim_get_current_buf() == source,
   'closing feedback did not return to the original source window')
+assert(vim.api.nvim_win_get_width(source_win) == source_width, 'closing feedback changed the source width')
 assert(table.concat(vim.fn.readfile(first_path), '\n'):find('Please check these two lines.', 1, true))
 assert(not vim.bo[first].modified and #sends == 0, 'closing required a save or sent feedback')
 key(' ao')
@@ -122,8 +128,8 @@ assert(vim.api.nvim_get_current_buf() == first, 'toggle did not restore the same
 key(' ao')
 assert(vim.api.nvim_get_current_win() == source_win, 'toggle did not close feedback')
 key(' ao')
-assert(vim.api.nvim_get_current_buf() == first and #vim.api.nvim_list_tabpages() == 2,
-  'toggle accumulated feedback tabs')
+assert(vim.api.nvim_get_current_buf() == first and #vim.api.nvim_list_tabpages() == 1
+  and #vim.api.nvim_tabpage_list_wins(source_tab) == 2, 'toggle did not restore a single feedback float')
 vim.api.nvim_win_set_cursor(0, { row, 0 })
 key('A Addendum<Esc>')
 wait(function() return table.concat(vim.fn.readfile(first_path), '\n'):find('Addendum', 1, true) ~= nil end,
@@ -134,10 +140,10 @@ assert(not vim.bo[first].modifiable)
 pending({ code = 0, stdout = 'queued', stderr = '' })
 wait(function() return vim.wo.winbar:find('sent', 1, true) ~= nil end, 'title did not show sent state')
 local original = vim.api.nvim_buf_get_lines(first, 0, -1, false)
-local feedback_tab = vim.api.nvim_get_current_tabpage()
+local feedback_win = vim.api.nvim_get_current_win()
 plugin.open()
-assert(vim.api.nvim_get_current_tabpage() == feedback_tab
-  and vim.api.nvim_buf_get_name(0):find('-0002.md', 1, true), 'next round did not reuse the feedback page')
+assert(vim.api.nvim_get_current_win() == feedback_win
+  and vim.api.nvim_buf_get_name(0):find('-0002.md', 1, true), 'next round did not reuse the feedback window')
 
 -- Source windows lose the feedback title. A new question opens a fresh round.
 vim.api.nvim_set_current_buf(source)
