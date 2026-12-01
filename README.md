@@ -1,168 +1,152 @@
 # codex-review.nvim
 
-在 Neovim 中向指定 Codex 任务发送代码反馈。每轮反馈是一份普通 Markdown 文件：
-写好后提交，成功入队后冻结为只读历史；下次提问新建一轮，仍使用同一个 Codex 对话。
-插件不比较增量、不生成修订版或 diff。
+在 Neovim 中选中代码、写反馈，并发送到指定的 Codex 会话。支持多个 Codex 任务并行，
+通过完整会话 UUID 区分发送目标。
 
-已在 Linux、Neovim 0.11.7、Codex CLI 0.170.0 上验证。
-需要 Neovim 0.10+、Python 3、支持 `codex queue` 的 Codex CLI，以及已运行的共享 App Server。
-插件连接现有服务，不启动或重启它，也不读取 API key。
+反馈在独立标签页中编辑，草稿自动保存，可随时关闭、重新打开。
+每轮只提交一次：成功入队后，旧文件冻结为只读历史；后续问题写入新文件，继续使用同一个 Codex 会话。
+
+## 依赖与现有插件的关系
+
+运行插件需要以下组件：
+
+| 组件 | 是否必需 | 用途 |
+|---|---|---|
+| Neovim 0.10+ | 必需 | 编辑反馈、管理窗口和快捷键，调用外部进程 |
+| Python 3 | 必需 | 连接本机 App Server；只使用标准库，无需安装 pip 包 |
+| 支持 `codex queue` 的 Codex CLI | 必需 | 向指定会话投递反馈 |
+| 已运行的共享 Codex App Server | 必需 | 查询现有会话，并接收 CLI 投递；插件不自行启动服务 |
+| `nvim-telescope/telescope.nvim` | 可选 | 提供边输入边搜索的会话列表、历史列表和操作菜单 |
+| `nvim-lua/plenary.nvim` | 使用 Telescope 时需要 | Telescope 的依赖；本插件不直接调用 Plenary |
+| `folke/which-key.nvim` | 可选 | 显示快捷键说明；支持 `add()` 的版本还会显示 Codex 分组 |
+
+**已有 Telescope、Plenary 或 which-key 时，直接复用，不必重复安装。**
+本插件使用 Telescope 的现有通用排序器完成模糊匹配，在会话列表中再按所选字段排列匹配项。
+排序快捷键只作用于该会话列表，不更改其他 Telescope 列表的按键。
+
+没有 Telescope 时，插件使用 Neovim 的输入框和选择菜单：先选择会话排序规则，
+再输入过滤词，最后选择匹配项。过滤词以空格分隔，各词都必须匹配，不区分英文大小写。
+没有 which-key 时，快捷键和命令仍可使用，只是不提供该插件的提示界面。
+
+已验证的环境为 Linux、Neovim 0.11.7、Codex CLI 0.170.0。
+CLI 必须支持 `codex queue` 和 `--remote unix://...`；可用 `codex queue --help` 检查。
+插件连接本机已有的 Unix socket，不负责模型或账号配置，也不读取 API key。
 
 ## 安装
 
-使用 vim-plug：
+### vim-plug
+
+在现有 `plug#begin()` 和 `plug#end()` 之间加入以下声明；已有的依赖无需重复声明：
 
 ```vim
 Plug 'nvim-lua/plenary.nvim'
 Plug 'nvim-telescope/telescope.nvim'
 Plug 'wf-caravaggio/codex-review'
-" 可选：按前缀后显示快捷键提示
+" 可选：快捷键提示
 Plug 'folke/which-key.nvim'
 ```
 
-安装后在 Lua 配置中加载：
+执行 `:PlugInstall`，然后在插件加载后的 Lua 配置中加入：
 
 ```lua
 require('codex_review').setup()
 ```
 
-使用 lazy.nvim：
+若使用 which-key，先完成它的配置，再调用本插件的 `setup()`。
+
+### lazy.nvim
+
+在 lazy.nvim 的插件配置文件中加入：
 
 ```lua
-{
-  'wf-caravaggio/codex-review',
-  dependencies = { 'nvim-telescope/telescope.nvim', 'nvim-lua/plenary.nvim' },
-  config = function()
-    require('codex_review').setup()
-  end,
+return {
+  {
+    'wf-caravaggio/codex-review',
+    dependencies = {
+      'nvim-telescope/telescope.nvim',
+      'nvim-lua/plenary.nvim',
+    },
+    config = function()
+      require('codex_review').setup()
+    end,
+  },
 }
 ```
 
-Telescope 提供边输入边筛选的界面。没有 Telescope 时，插件先提示输入过滤词，
-再从匹配项中选择；空格分隔的词都必须匹配，Esc 取消。
+这里展示包含 Telescope 的配置。若使用 Neovim 自带的输入框和菜单，可以去掉这两个依赖。
+加载后，执行 `:echo exists(':CodexReviewSelect')`，返回 `2` 表示命令已注册。
+
+## 开始使用
+
+1. 按 `空格 a s`，输入会话名称、工作目录或 UUID，回车选择 Codex 任务。
+2. 在代码中用 `V` 选中相关行，按 `空格 a c`。插件打开独立反馈页，加入代码上下文，
+   将光标放到意见填写处，并进入插入模式。普通模式下直接按该快捷键，则引用当前行。
+3. 写意见。按 Esc，再按 `q` 或 `空格 a o` 返回代码；草稿自动保存，不需要执行 `:w`。
+   可以继续选择其他代码位置，向同一轮添加多条意见。
+4. 按 `空格 a o` 返回反馈页，核对顶部显示的目标、轮次和状态。
+   在普通模式下按 `空格 a Enter` 提交整份本轮反馈。
+5. 在 Codex CLI 中查看回复和代码修改。后续再提意见时，选择相关代码、按 `空格 a c`，
+   插件会打开新一轮；旧反馈保持只读。
+
+保存、关闭和重新打开都不会发送消息。只有显式提交才会发送。
+若写入失败，插件会提示错误；通过 `q` 或切换快捷键关闭时，会保留反馈窗口以便处理。
 
 ## 快捷键
 
-默认前缀为 `空格 a`。安装 which-key 后，按前缀即可查看操作提示。
-映射均为普通模式，代码选区意见另支持可视模式。
+以下按键以默认前缀 `空格 a` 为例。除代码选区外，均在普通模式下操作。
+已有映射冲突时，插件保留原映射并给出提示；对应命令仍可调用。
 
 | 快捷键 | 操作 |
 |---|---|
-| `空格 a s` | 搜索、选择本 Neovim 进程的 Codex 会话 |
-| `空格 a c` | 针对当前行提意见；可视模式下针对所选行 |
-| `空格 a o` | 打开或收起独立反馈页；没有草稿时新建 |
-| `空格 a Enter` | 提交本轮，仅在反馈窗口生效 |
+| `空格 a s` | 搜索、选择当前 Neovim 进程的 Codex 会话 |
+| `空格 a c` | 针对当前行提意见；可视模式下引用所选行 |
+| `空格 a o` | 打开或关闭反馈页；没有待写的一轮时新建 |
+| `空格 a Enter` | 提交当前一轮，仅在反馈缓冲区生效 |
 | `空格 a h` | 搜索并打开本任务的反馈历史和草稿 |
-| `空格 a i` | 查看当前反馈的固定目标和轮次状态；源代码窗口中查看所选会话 |
-| `空格 a ?` | 辅助操作：新建独立轮次、旧稿恢复、解除绑定、明确重试 |
+| `空格 a i` | 查看当前反馈的固定目标和状态；代码窗口中查看所选会话 |
+| `空格 a ?` | 辅助操作：新建独立轮次、恢复旧稿、解除绑定或明确重试 |
+| `q` | 关闭反馈页并返回原代码窗口，仅在反馈缓冲区生效 |
 
-会话搜索覆盖全部分页，可匹配名称、工作目录、状态和 UUID。
-同名会话按完整 UUID 区分；回车选择，Esc 取消。
-已有用户映射不会被覆盖，冲突时给出提示。
+反馈页保留代码原有的分屏布局，同一反馈窗口可用于后续轮次。
+多个代码标签页可以给同一个任务提意见：会话选择属于整个 Neovim 进程，不属于某个标签页。
+切换所选会话不会改变已创建反馈的固定目标。不同 Neovim 进程分别选择目标。
 
-反馈在独立标签页中编辑，不改变代码的分屏布局。
-在反馈页按 `q` 或 `空格 a o` 可关闭并回到原代码窗口；再次打开继续编辑同一份草稿。
-草稿自动保存，关闭窗口也会保存，不需要手动执行 `:w`。
-关闭和保存均不发送消息，只有提交快捷键会发送。
+## 会话搜索与排序
 
-会话列表内，`Ctrl-S` 循环切换最近更新、名称、目录和状态排序，
-`Ctrl-R` 反向排列；插入模式和普通模式均可使用。
-窗口标题显示当前规则，同一 Neovim 进程会记住所选规则。
+会话搜索覆盖全部分页，匹配名称、工作目录、状态和 UUID。
+同名会话仍按完整 UUID 选择；回车确认，Esc 取消。
+列表包含已保存的会话，不等同于当前运行的 CLI 进程列表。
+
+在 Telescope 会话列表中，插入模式和普通模式都支持以下按键：
+
+| 快捷键 | 操作 |
+|---|---|
+| `Ctrl-S` | 循环切换最近更新、名称、目录、状态排序 |
+| `Ctrl-R` | 反向排列 |
+
 默认最近更新优先；名称、目录和状态按文本顺序排列，同值时保持最近更新优先。
-输入搜索词后，匹配项仍遵循所选排序；切换排序不会清空输入。
-没有 Telescope 时，先从菜单选择排序规则，再输入过滤词。
+窗口标题显示当前规则，同一 Neovim 进程会记住所选规则。
+搜索结果仍遵循所选排序，切换排序不会清空输入。
 
-## 日常操作
+## 代码上下文与后续意见
 
-1. 按 `空格 a s`，搜索并选择任务。
-2. 在源代码中用 `V` 选择相关行，按 `空格 a c`。
-   插件加入固定的代码上下文，并把光标放到意见填写处，进入插入模式。
-3. 写意见，也可以返回其他代码位置重复添加。一轮中可以收集多条意见。
-4. 回到反馈文档，按 Esc，再按 `空格 a Enter` 提交。
-   反馈窗口顶部显示固定会话、UUID 前缀、轮次和发送状态。
-5. 查看 Codex 的回复和修改。再次选代码、按 `空格 a c`，进入新一轮。
-
-草稿自动保存；`:w` 仍可使用，只保存、不发送。提交成功后旧文件只读保留，后续问题使用新文件。
-命令入口仍然可用，适合自定义映射或脚本。
-
-## 命令操作
-
-1. 执行 `:CodexReviewSelect`，根据名称、目录和 UUID 选择 Codex 任务。
-   用 `:CodexReviewStatus` 核对目标。
-2. 在源文件中用 `V` 选中代码，执行：
-
-   ```vim
-   :'<,'>CodexReviewComment 第3条还有问题，请检查这里的错误处理
-   ```
-
-   插件打开本任务尚未提交的反馈文档，加入意见和代码上下文。
-   可以对其他位置重复操作，在一轮中收集意见 1～5，再一起提交。
-3. 在文档中继续编辑，草稿自动保存。可以随时关闭，再打开继续写。
-4. 执行 `:CodexReviewSubmit`。插件先保存，再把整份本轮反馈投递到固定 UUID。
-   发送期间禁止编辑；成功入队后，这份文档保持只读。
-5. 查看 Codex 的回复和代码修改。再提问题时，从源代码执行
-   `:CodexReviewComment`，会自动打开下一轮。
-   也可以用 `:CodexReviewOpen` 打开待写的一轮，或用 `:CodexReviewNew` 明确新建。
-
-整个 Neovim 进程共用所选任务，因此同一任务可以使用多个窗口和标签页。
-切换任务不会改变已经创建的反馈文档的目标。
-不同 Neovim 进程分别选择各自的任务。
-
-## 代码上下文
-
-针对代码提问时，用选区命令自动提供：
+每次针对代码提意见，插件都会记录：
 
 - 文件绝对路径、所选行范围和原始行号。
-- 默认前后各五行；`>` 标记所选行。
-- 当时缓冲区文本的 SHA-256，以及是否存在未保存修改。
+- 默认前后各五行代码，`>` 标记所选行。
+- 当时缓冲区文本的 SHA-256，以及是否有未保存修改。
 
-引用的代码固定在本轮文档中。源文件后来发生变化，不会改写旧反馈。
-下一轮从重新选中的代码捕获上下文；不会把当前行号套用到旧代码上。
+引用的代码固定在本轮文件中。源文件后来发生变化，不会改写旧反馈。
+下一轮重新选代码时，插件捕获新的上下文。
 文本摘要按 Neovim 缓冲区的 UTF-8、LF 文本计算，不是 Git commit ID。
 
-追加新问题时，应明确写“第 3 条仍有问题”或重新选中相关代码。
-插件不会猜测“这里还不对”在语义上指哪条旧意见。
-只用 `:CodexReviewOpen` 写通用问题时，不会自动附加任意源文件。
+后续意见可以写“上一轮第 3 条仍有问题”，并重新选中相关代码。
+每轮发送完整的本轮文档，不比较旧稿、不生成修订 diff，也不会重新发送旧轮次。
+只打开反馈页写通用问题时，不会自动附加源代码。
 
-## 文件和恢复
+## 配置
 
-文件名为 `code-会话UUID-0001.md`、`code-会话UUID-0002.md`，默认存放在
-`stdpath('data')/codex-review/服务地址摘要/` 下。
-用 `:echo expand('%:p')` 查看完整路径。
-
-成功投递的文件带有同名 `.sent` 标记，重新打开也保持只读。
-等待确认的投递带有 `.pending` 标记，重启后也不会自动重发。
-重启 Neovim 后，重新选择任务，`:CodexReviewOpen` 打开未提交的一轮；
-如果旧轮次都已提交，则创建下一轮。
-
-旧版使用 `nofile` 缓冲区，`:w` 会报 E382。若还有未发送的旧稿，在该窗口执行：
-
-```vim
-:lua package.loaded['codex_review'] = nil; require('codex_review').setup()
-:CodexReviewAdopt
-```
-
-看到 `Feedback recovered` 后，内容已导入并自动保存。恢复操作保留原缓冲区，
-并导入独立文件，不覆盖其他反馈。已发送的旧稿应保留作历史，不要导入后重复提交。
-自定义配置在重新加载时需重新传入。
-
-## 命令和配置
-
-| 命令 | 用途 |
-|---|---|
-| `:CodexReviewSelect` | 选择整个 Neovim 进程的任务 |
-| `:CodexReviewBind UUID` | 按完整 UUID 选择任务 |
-| `:CodexReviewStatus` | 查询当前反馈或选定任务 |
-| `:CodexReviewOpen` | 打开未提交的一轮；没有时新建 |
-| `:CodexReviewToggle` | 打开或关闭独立反馈页 |
-| `:CodexReviewClose` | 保存草稿并关闭反馈页 |
-| `:CodexReviewNew` | 明确新建一轮，保留其他草稿 |
-| `:CodexReviewHistory` | 搜索本任务的反馈历史和草稿 |
-| `:CodexReviewMenu` | 打开辅助操作菜单 |
-| `:[range]CodexReviewComment [意见]` | 将意见和代码上下文加入本轮 |
-| `:CodexReviewSubmit` | 保存、投递并冻结本轮 |
-| `:CodexReviewAdopt` | 恢复旧版窗口或重新关联本插件的文件 |
-| `:CodexReviewUnbind` | 清除进程的任务选择；不改变既有文档目标 |
+下面是默认配置。使用其他可执行文件、服务地址或快捷键前缀时，修改对应选项：
 
 ```lua
 require('codex_review').setup({
@@ -172,26 +156,70 @@ require('codex_review').setup({
   storage_dir = vim.fn.stdpath('data') .. '/codex-review',
   context_lines = 5,
   resume = true,
-  keymaps = { prefix = '<Space>a' }, -- 设为 false 禁用所有默认映射
+  keymaps = { prefix = '<Space>a' },
 })
 ```
 
-发送使用 `codex queue --thread UUID --message TEXT --remote unix://SOCKET --resume`。
-入队回执不等于模型已经处理完成。失败时保留原稿；明确失败会恢复编辑，
-状态不明的超时会保持冻结。先检查目标会话，确认未收到后才使用
-`:CodexReviewSubmit!` 明确重试；不要盲目重复发送。
+将 `keymaps` 设为 `false` 可禁用全部默认映射，包括反馈页中的 `q`，再自行绑定下面的命令。
+`resume = false` 表示投递时不附加 `--resume`。
 
-单条消息上限为 64 KiB。只支持本机 Unix socket。反馈以明文保存在本机数据目录。
+## 命令参考
+
+这些命令适合自定义映射和脚本；日常操作可以使用快捷键。
+
+| 命令 | 用途 |
+|---|---|
+| `:CodexReviewSelect` | 搜索并选择进程共用的 Codex 会话 |
+| `:CodexReviewBind UUID` | 按完整 UUID 选择会话 |
+| `:CodexReviewStatus` | 查询当前反馈或选定会话的目标与状态 |
+| `:CodexReviewToggle` | 打开或关闭反馈页 |
+| `:CodexReviewOpen` | 打开未提交的一轮；没有时新建 |
+| `:CodexReviewClose` | 保存草稿并关闭反馈页 |
+| `:CodexReviewNew` | 明确新建一轮，保留其他草稿 |
+| `:CodexReviewHistory` | 搜索本任务的反馈历史和草稿 |
+| `:CodexReviewMenu` | 打开辅助操作菜单 |
+| `:[range]CodexReviewComment [意见]` | 引用代码行并将意见加入本轮 |
+| `:CodexReviewSubmit` | 保存并投递本轮，成功入队后冻结 |
+| `:CodexReviewSubmit!` | 确认上次未入队后，明确重试结果不明的投递 |
+| `:CodexReviewAdopt` | 恢复旧稿或关联本插件的反馈文件 |
+| `:CodexReviewUnbind` | 清除所选会话；不改变已有反馈的目标 |
+
+例如，对第 20～30 行添加意见：
+
+```vim
+:20,30CodexReviewComment 请检查这段错误处理
+```
+
+## 文件、恢复与投递失败
+
+反馈以普通 Markdown 文件保存在本机，文件名为 `code-会话UUID-0001.md`、
+`code-会话UUID-0002.md`。默认目录为 `stdpath('data')/codex-review/服务地址摘要/`。
+在反馈页执行 `:echo expand('%:p')` 可查看完整路径。
+草稿在编辑期间自动保存，离开、关闭和正常退出前也会保存；反馈内容以明文存储。
+
+重启 Neovim 后，重新选择会话、打开反馈页，即可继续未提交的一轮。
+成功入队的文件带有同名 `.sent` 标记，重新打开也只读；
+等待确认的投递带有 `.pending` 标记，重启后不会自动重发。
+入队成功只表示消息已投递，不表示模型已经处理完成。
+
+明确投递失败时，保留原稿并恢复编辑。
+超时等结果不明的情况会保持冻结：先检查 Codex 是否收到，确认未收到后，
+再从辅助菜单明确重试，或执行 `:CodexReviewSubmit!`。
+单条消息上限为 64 KiB，超出时应缩小代码选区或拆分意见。
+
+旧版特殊缓冲区若遇到 E382，在加载本插件后，切到未提交的旧稿，执行
+`:CodexReviewAdopt`。插件保留原缓冲区，将内容导入独立文件并自动保存。
+若重开的是本插件已有文件，该命令会重新关联原文件。
+已发送的旧稿只保留作历史，勿导入为新稿后重复提交。
 
 ## 测试
 
-在插件目录执行以下命令，运行隔离的本地回归，不向实际会话发送消息：
+在仓库目录运行本地回归，不向实际会话发送消息：
 
 ```sh
-python3 tests/run.py --report docs/test-results.json
+python3 tests/run.py --report /tmp/codex-review-tests.json
 ```
 
-`python3 tests/run.py --ui` 额外使用真实 Telescope 检查快捷键和搜索。
-`python3 tests/live.py` 是显式运行的真实端到端测试：创建两个同名只读会话，
-用 Neovim 的实际命令提交第一轮和新一轮问题，核对回复后归档测试会话。
-不向已有工作会话投递测试消息。结果见 [validation.md](docs/validation.md)。
+加入 `--ui` 可使用真实 Telescope 检查搜索、排序、快捷键、反馈页开关和自动保存。
+`python3 tests/live.py` 则创建专用会话，通过实际 CLI 检查投递并调用模型，结束后归档测试会话。
+依赖配置、覆盖范围和复现方式见[验证与开发](docs/validation.md)。
