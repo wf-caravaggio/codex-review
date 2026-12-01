@@ -134,16 +134,23 @@ vim.api.nvim_win_set_cursor(0, { row, 0 })
 key('A Addendum<Esc>')
 wait(function() return table.concat(vim.fn.readfile(first_path), '\n'):find('Addendum', 1, true) ~= nil end,
   'editing did not automatically save the draft')
+local feedback_win = vim.api.nvim_get_current_win()
 key(' a<CR>')
 assert(#sends == 1 and sends[1][4] == b, 'feedback shortcut did not submit to the pinned UUID')
 assert(not vim.bo[first].modifiable)
+assert(vim.api.nvim_get_current_win() == feedback_win, 'feedback closed before the receipt arrived')
+pending({ code = 1, stdout = '', stderr = 'test rejection' })
+wait(function() return vim.bo[first].modifiable end, 'failed round did not become editable')
+assert(vim.api.nvim_get_current_win() == feedback_win, 'failed submission closed the feedback window')
+key(' a<CR>')
+assert(#sends == 2 and sends[2][4] == b, 'retry did not use the pinned UUID')
 pending({ code = 0, stdout = 'queued', stderr = '' })
-wait(function() return vim.wo.winbar:find('sent', 1, true) ~= nil end, 'title did not show sent state')
+wait(function() return not vim.api.nvim_win_is_valid(feedback_win) end, 'successful submission did not close the feedback window')
+assert(vim.api.nvim_get_current_win() == source_win, 'submission did not return to the source window')
 local original = vim.api.nvim_buf_get_lines(first, 0, -1, false)
-local feedback_win = vim.api.nvim_get_current_win()
 plugin.open()
-assert(vim.api.nvim_get_current_win() == feedback_win
-  and vim.api.nvim_buf_get_name(0):find('-0002.md', 1, true), 'next round did not reuse the feedback window')
+assert(vim.api.nvim_win_get_config(0).relative == 'editor'
+  and vim.api.nvim_buf_get_name(0):find('-0002.md', 1, true), 'next round did not open a feedback window')
 
 -- Source windows lose the feedback title. A new question opens a fresh round.
 vim.api.nvim_set_current_buf(source)
@@ -166,7 +173,7 @@ wait(function() return history.manager and history.manager:num_results() == 1 en
 actions.select_default(historybuf)
 assert(vim.api.nvim_get_current_buf() == first and not vim.bo.modifiable)
 key('<Esc> a<CR>')
-assert(#sends == 1, 'history shortcut resent the previous round')
+assert(#sends == 2, 'history shortcut resent the previous round')
 
 -- Cancellation leaves the target unchanged. Search supports UUID, too.
 vim.api.nvim_set_current_buf(source)

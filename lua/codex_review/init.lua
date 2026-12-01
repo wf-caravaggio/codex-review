@@ -367,6 +367,7 @@ function M.comment(args)
   end)
 end
 function M.submit(args)
+  local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_get_current_buf()
   local doc = drafts[buf]
   if not doc then notify('This buffer is not a feedback round', vim.log.levels.ERROR); return end
@@ -402,6 +403,11 @@ function M.submit(args)
     freeze(doc, true)
     local renamed, rename_error = vim.uv.fs_rename(doc.path .. '.pending', doc.path .. '.sent')
     if not renamed then notify('Message queued, but could not finalize its marker: ' .. tostring(rename_error), vim.log.levels.WARN) end
+    if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf
+      and vim.w[win].codex_review_return_win then
+      if vim.api.nvim_get_current_win() == win then M.close()
+      else vim.api.nvim_win_close(win, false) end
+    end
     local warning = vim.trim(result.stderr or '')
     notify('Queued to ' .. label(doc.thread) .. '\nThis round is frozen. Use :CodexReviewOpen for the next round.\n' .. vim.trim(result.stdout or '')
       .. (warning ~= '' and ('\n' .. warning) or ''), warning ~= '' and vim.log.levels.WARN or vim.log.levels.INFO)
