@@ -2,22 +2,26 @@ local M = {}
 local owned = {}
 local prefix
 
-local function map(mode, lhs, rhs, desc, buf)
+local function map(mode, lhs, rhs, desc, buf, expr)
   local target = buf or 0
   local existing = vim.api.nvim_buf_call(target, function() return vim.fn.maparg(lhs, mode, false, true) end)
   if next(existing) and not (existing.desc or ''):find('Codex Review: ', 1, true) then
     vim.notify('Codex Review: keeping existing mapping ' .. lhs, vim.log.levels.WARN)
     return
   end
-  local opts = { silent = true, desc = 'Codex Review: ' .. desc }
+  local opts = { silent = true, desc = 'Codex Review: ' .. desc, expr = expr }
   if buf then opts.buffer = buf end
   vim.keymap.set(mode, lhs, rhs, opts)
   owned[#owned + 1] = { mode = mode, lhs = lhs, buf = buf, desc = opts.desc }
 end
 
 function M.feedback(buf)
-  if prefix then map('n', prefix .. '<CR>', '<cmd>CodexReviewSubmit<CR>', 'Submit this round', buf) end
-  if prefix then map('n', 'q', '<cmd>CodexReviewClose<CR>', 'Close feedback (draft kept)', buf) end
+  if not prefix then return end
+  map('n', '<CR>', function()
+    if vim.w.codex_review_return_win then return '<Cmd>CodexReviewSubmit<CR>' end
+    return '<CR>'
+  end, 'Submit this round', buf, true)
+  map('n', 'q', '<cmd>CodexReviewClose<CR>', 'Close feedback (draft kept)', buf)
 end
 
 function M.setup(config)
